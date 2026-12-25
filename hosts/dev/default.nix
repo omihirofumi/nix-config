@@ -68,6 +68,7 @@
   virtualisation.docker.enable = true;
 
   programs.zsh.enable = true;
+  programs.nix-ld.enable = true;
 
   users.users.hirofumiomi = {
     isNormalUser = true;

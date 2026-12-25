@@ -33,13 +33,14 @@
       perSystem =
         { pkgs, system, ... }:
         let
+          agy = pkgs.callPackage ./pkgs/agy.nix { };
           kakehashi = pkgs.callPackage ./pkgs/kakehashi.nix { };
           prpr = pkgs.callPackage ./pkgs/prpr.nix { };
         in
         {
           formatter = pkgs.nixfmt;
           packages = {
-            inherit kakehashi prpr;
+            inherit agy kakehashi prpr;
           };
           devShells = import ./shells { inherit pkgs; };
         };

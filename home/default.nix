@@ -7,6 +7,7 @@
 }:
 
 let
+  agy = pkgs.callPackage ../pkgs/agy.nix { };
   kakehashi = pkgs.callPackage ../pkgs/kakehashi.nix { };
   prpr = pkgs.callPackage ../pkgs/prpr.nix { };
 in
@@ -34,6 +35,7 @@ in
   };
 
   home.packages = with pkgs; [
+    agy
     bat
     claude-code
     codex
