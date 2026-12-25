@@ -1,0 +1,19 @@
+[ai]
+provider = "claude"
+auto_explain = false
+timeout_seconds = 180
+max_input_bytes = 160000
+
+[keybindings]
+toggle_sidebar = ["Space b"]
+
+[diff]
+wrap = true
+
+[workspace]
+root = ".."
+repository = "current"
+
+[editor]
+open_in = "workspace"
+

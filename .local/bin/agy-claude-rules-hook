@@ -1,0 +1,809 @@
+#!/usr/bin/env python3
+"""Antigravity lifecycle hook that mirrors Claude Code's .claude/rules/ loading.
+
+SessionStart injects unconditional rules (no `paths:` frontmatter) and a compact
+index of path-scoped rules. PostToolUse records touched file paths, and
+PreInvocation injects matching path-scoped rules once per conversation.
+"""
+
+from __future__ import annotations
+
+import dataclasses
+import fcntl
+import json
+import os
+import re
+import shlex
+import sys
+import tempfile
+from pathlib import Path
+from typing import Any, Dict, Iterable, List, Optional, Sequence, Set, Tuple
+
+MAX_RULE_BYTES = 24_000
+MAX_BRACE_EXPANSIONS = 256
+
+PATH_ARG_KEYS = (
+    "Path",
+    "TargetFile",
+    "AbsolutePath",
+    "FilePath",
+    "path",
+    "file_path",
+    "DirectoryPath",
+    "SearchPath",
+    "SearchDirectory",
+)
+
+STATE_DIR = Path(tempfile.gettempdir()) / "agy-claude-rules-state"
+
+
+@dataclasses.dataclass(frozen=True)
+class Rule:
+    file_path: Path
+    real_path: str
+    base_dir: Path
+    display_path: str
+    paths: Tuple[str, ...]
+    body: str
+
+
+def strip_html_comments(text: str) -> str:
+    return re.sub(r"<!--.*?-->", "", text, flags=re.DOTALL).strip()
+
+
+def truncate_bytes_on_line_boundary(text: str, max_bytes: int) -> str:
+    encoded = text.encode("utf-8")
+    if len(encoded) <= max_bytes:
+        return text
+    truncated = encoded[:max_bytes].decode("utf-8", errors="ignore")
+    last_nl = truncated.rfind("\n")
+    if last_nl > 0:
+        truncated = truncated[:last_nl]
+    return f"{truncated}\n\n[Truncated at {max_bytes} bytes]"
+
+
+def strip_inline_yaml_comment(value: str) -> str:
+    in_single = False
+    in_double = False
+    escaped = False
+    for i, ch in enumerate(value):
+        if escaped:
+            escaped = False
+            continue
+        if ch == "\\" and in_double:
+            escaped = True
+            continue
+        if ch == "'" and not in_double:
+            in_single = not in_single
+        elif ch == '"' and not in_single:
+            in_double = not in_double
+        elif ch == "#" and not in_single and not in_double:
+            if i == 0 or value[i - 1].isspace():
+                return value[:i].rstrip()
+    return value.rstrip()
+
+
+def unquote_yaml_scalar(value: str) -> str:
+    value = strip_inline_yaml_comment(value).strip()
+    if len(value) >= 2 and value[0] == value[-1] and value[0] in ("'", '"'):
+        inner = value[1:-1]
+        if value[0] == '"':
+            inner = inner.replace('\\"', '"').replace("\\\\", "\\")
+        else:
+            inner = inner.replace("''", "'")
+        return inner.strip()
+    return value
+
+
+def split_top_level_commas(text: str) -> List[str]:
+    parts: List[str] = []
+    current: List[str] = []
+    brace_depth = 0
+    in_single = False
+    in_double = False
+    escaped = False
+    for ch in text:
+        if escaped:
+            current.append(ch)
+            escaped = False
+            continue
+        if ch == "\\" and in_double:
+            current.append(ch)
+            escaped = True
+            continue
+        if ch == "'" and not in_double:
+            in_single = not in_single
+            current.append(ch)
+        elif ch == '"' and not in_single:
+            in_double = not in_double
+            current.append(ch)
+        elif not in_single and not in_double:
+            if ch == "{":
+                brace_depth += 1
+                current.append(ch)
+            elif ch == "}":
+                brace_depth = max(0, brace_depth - 1)
+                current.append(ch)
+            elif ch == "," and brace_depth == 0:
+                parts.append("".join(current))
+                current = []
+            else:
+                current.append(ch)
+        else:
+            current.append(ch)
+    parts.append("".join(current))
+    return parts
+
+
+def parse_paths_from_frontmatter(frontmatter: str) -> List[str]:
+    lines = frontmatter.splitlines()
+    raw_items: List[str] = []
+    i = 0
+    while i < len(lines):
+        line = lines[i]
+        m = re.match(r"^(paths|globs)\s*:\s*(.*)$", line)
+        if not m:
+            i += 1
+            continue
+        rest = strip_inline_yaml_comment(m.group(2)).strip()
+        if rest:
+            if rest.startswith("["):
+                bracket_buf = rest
+                while not bracket_buf.rstrip().endswith("]") and i + 1 < len(lines):
+                    i += 1
+                    bracket_buf += " " + strip_inline_yaml_comment(lines[i]).strip()
+                inner = bracket_buf.strip()
+                if inner.startswith("[") and inner.endswith("]"):
+                    inner = inner[1:-1]
+                for item in split_top_level_commas(inner):
+                    cleaned = unquote_yaml_scalar(item)
+                    if cleaned:
+                        raw_items.append(cleaned)
+            else:
+                scalar = unquote_yaml_scalar(rest)
+                for item in split_top_level_commas(scalar):
+                    cleaned = unquote_yaml_scalar(item)
+                    if cleaned:
+                        raw_items.append(cleaned)
+            i += 1
+            continue
+
+        i += 1
+        while i < len(lines):
+            sub = lines[i]
+            if not sub.strip() or sub.lstrip().startswith("#"):
+                i += 1
+                continue
+            item_match = re.match(r"^\s*-\s+(.*)$", sub)
+            if item_match:
+                cleaned = unquote_yaml_scalar(item_match.group(1))
+                if cleaned:
+                    raw_items.append(cleaned)
+                i += 1
+                continue
+            break
+    return raw_items
+
+
+def parse_rule_file(file_path: Path, base_dir: Path) -> Optional[Rule]:
+    try:
+        raw = file_path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return None
+
+    paths: List[str] = []
+    body = raw
+    fm_match = re.match(r"^---[ \t]*\r?\n(.*?)\r?\n(?:---|\.\.\.)[ \t]*(?:\r?\n|$)", raw, flags=re.DOTALL)
+    if fm_match:
+        paths = parse_paths_from_frontmatter(fm_match.group(1))
+        body = raw[fm_match.end():]
+
+    if not strip_html_comments(body):
+        return None
+
+    body = truncate_bytes_on_line_boundary(body.strip(), MAX_RULE_BYTES)
+    try:
+        display_path = file_path.relative_to(base_dir).as_posix()
+    except ValueError:
+        display_path = file_path.as_posix()
+
+    return Rule(
+        file_path=file_path,
+        real_path=str(file_path.resolve()),
+        base_dir=base_dir,
+        display_path=display_path,
+        paths=tuple(paths),
+        body=body,
+    )
+
+
+def find_repo_root(path: Path) -> Path:
+    current = path.resolve()
+    if current.is_file():
+        current = current.parent
+    for candidate in (current, *current.parents):
+        if (candidate / ".git").exists() or (candidate / ".jj").exists():
+            return candidate
+    return current
+
+
+def discover_rule_bases(workspace_paths: Sequence[str], cwd: Optional[str]) -> List[Path]:
+    seeds: List[Path] = []
+    for raw in (*workspace_paths, *( [cwd] if cwd else [] )):
+        if not raw:
+            continue
+        p = Path(raw).expanduser()
+        if p.exists():
+            seeds.append(p.resolve() if p.is_dir() else p.parent.resolve())
+
+    bases: List[Path] = []
+    seen: Set[Path] = set()
+    for seed in seeds:
+        repo_root = find_repo_root(seed)
+        chain: List[Path] = []
+        curr = seed
+        while True:
+            chain.append(curr)
+            if curr == repo_root or curr.parent == curr:
+                break
+            curr = curr.parent
+        for candidate in reversed(chain):
+            if candidate not in seen and (candidate / ".claude" / "rules").is_dir():
+                seen.add(candidate)
+                bases.append(candidate)
+    return bases
+
+
+def discover_rules(bases: Sequence[Path]) -> List[Rule]:
+    rules: List[Rule] = []
+    seen_real_files: Set[str] = set()
+    for base in bases:
+        rules_dir = base / ".claude" / "rules"
+        if not rules_dir.is_dir():
+            continue
+        visited_dirs: Set[Tuple[int, int]] = set()
+        found_files: List[Path] = []
+        for root, dirs, files in os.walk(rules_dir, followlinks=True):
+            try:
+                st = os.stat(root)
+            except OSError:
+                dirs[:] = []
+                continue
+            key = (st.st_dev, st.st_ino)
+            if key in visited_dirs:
+                dirs[:] = []
+                continue
+            visited_dirs.add(key)
+            dirs.sort()
+            for fname in sorted(files):
+                if fname.endswith(".md"):
+                    found_files.append(Path(root) / fname)
+
+        for file_path in sorted(found_files, key=lambda p: p.as_posix()):
+            try:
+                real = str(file_path.resolve())
+            except OSError:
+                continue
+            if real in seen_real_files:
+                continue
+            seen_real_files.add(real)
+            rule = parse_rule_file(file_path, base)
+            if rule is not None:
+                rules.append(rule)
+    return rules
+
+
+def expand_braces(pattern: str) -> List[str]:
+    results = [pattern]
+    while True:
+        next_results: List[str] = []
+        changed = False
+        for item in results:
+            start = -1
+            end = -1
+            depth = 0
+            has_comma = False
+            for idx, ch in enumerate(item):
+                if ch == "{":
+                    if depth == 0:
+                        start = idx
+                        has_comma = False
+                    depth += 1
+                elif ch == "}":
+                    if depth > 0:
+                        depth -= 1
+                        if depth == 0:
+                            if has_comma and start >= 0:
+                                end = idx
+                                break
+                            start = -1
+                elif ch == "," and depth == 1:
+                    has_comma = True
+            if start >= 0 and end > start:
+                changed = True
+                prefix = item[:start]
+                suffix = item[end + 1:]
+                alternatives = split_top_level_commas(item[start + 1:end])
+                for alt in alternatives:
+                    next_results.append(prefix + alt + suffix)
+                    if len(next_results) >= MAX_BRACE_EXPANSIONS:
+                        return next_results
+            else:
+                next_results.append(item)
+        results = next_results
+        if not changed:
+            return results
+
+
+def glob_to_regex(pattern: str) -> re.Pattern[str]:
+    pat = pattern.replace("\\", "/").strip()
+    while pat.startswith("./"):
+        pat = pat[2:]
+    pat = pat.lstrip("/")
+    if pat.endswith("/"):
+        pat += "**"
+
+    out: List[str] = ["^"]
+    i = 0
+    n = len(pat)
+    while i < n:
+        ch = pat[i]
+        if ch == "*":
+            if i + 1 < n and pat[i + 1] == "*":
+                if i + 2 < n and pat[i + 2] == "/":
+                    out.append("(?:.+/)?")
+                    i += 3
+                else:
+                    out.append(".*")
+                    i += 2
+            else:
+                out.append("[^/]*")
+                i += 1
+        elif ch == "?":
+            out.append("[^/]")
+            i += 1
+        elif ch == "[":
+            j = i + 1
+            if j < n and pat[j] in ("!", "^"):
+                j += 1
+            if j < n and pat[j] == "]":
+                j += 1
+            while j < n and pat[j] != "]":
+                j += 1
+            if j >= n:
+                out.append(re.escape(ch))
+                i += 1
+            else:
+                cls = pat[i + 1:j]
+                if cls.startswith("!"):
+                    cls = "^" + cls[1:]
+                cls = cls.replace("\\", "\\\\")
+                out.append(f"[{cls}]")
+                i = j + 1
+        else:
+            out.append(re.escape(ch))
+            i += 1
+    out.append("$")
+    return re.compile("".join(out))
+
+
+def single_pattern_matches(pattern: str, rel_posix: str) -> bool:
+    for expanded in expand_braces(pattern):
+        if glob_to_regex(expanded).match(rel_posix):
+            return True
+    return False
+
+
+def rule_matches_rel_path(patterns: Sequence[str], rel_posix: str) -> bool:
+    matched = False
+    for raw_pattern in patterns:
+        pat = raw_pattern.strip()
+        if not pat:
+            continue
+        if pat.startswith("!"):
+            if matched and single_pattern_matches(pat[1:], rel_posix):
+                matched = False
+        else:
+            if not matched and single_pattern_matches(pat, rel_posix):
+                matched = True
+    return matched
+
+
+def decode_arg_value(value: Any) -> Optional[str]:
+    if not isinstance(value, str):
+        return None
+    # transcript.jsonl stores tool_calls[*].args values as JSON-encoded strings.
+    try:
+        decoded = json.loads(value)
+        if isinstance(decoded, str):
+            return decoded
+    except json.JSONDecodeError:
+        pass
+    return value
+
+
+def extract_paths_from_tool_args(tool_name: str, args: Any, bases: Sequence[Path], cwd: Optional[Path]) -> List[str]:
+    if not isinstance(args, dict):
+        return []
+    found: List[str] = []
+    for key in PATH_ARG_KEYS:
+        if key in args:
+            val = decode_arg_value(args[key])
+            if val:
+                found.append(val)
+    if tool_name == "run_command" and "CommandLine" in args:
+        cmd = decode_arg_value(args["CommandLine"])
+        if cmd:
+            found.extend(extract_paths_from_command(cmd, bases, cwd))
+    return found
+
+
+def strip_path_decoration(token: str) -> str:
+    cleaned = token.strip("`\"'()[]<>,;")
+    cleaned = re.sub(r"#L\d+(?:-L?\d+)?$", "", cleaned)
+    cleaned = re.sub(r":\d+(?::\d+)?$", "", cleaned)
+    return cleaned
+
+
+def extract_paths_from_command(command: str, bases: Sequence[Path], cwd: Optional[Path]) -> List[str]:
+    try:
+        tokens = shlex.split(command)
+    except ValueError:
+        tokens = command.split()
+
+    candidates: List[str] = []
+    for tok in tokens:
+        if tok.startswith("-") and "=" in tok:
+            tok = tok.split("=", 1)[1]
+        elif tok.startswith("-"):
+            continue
+        cleaned = strip_path_decoration(tok)
+        if not cleaned or cleaned in (".", "..") or "://" in cleaned:
+            continue
+        if resolve_existing_in_bases(cleaned, bases, cwd):
+            candidates.append(cleaned)
+    return candidates
+
+
+def resolve_existing_in_bases(raw: str, bases: Sequence[Path], cwd: Optional[Path]) -> bool:
+    p = Path(raw).expanduser()
+    probes: List[Path] = []
+    if p.is_absolute():
+        probes.append(p)
+    else:
+        if cwd is not None:
+            probes.append(cwd / p)
+        for base in bases:
+            probes.append(base / p)
+    for probe in probes:
+        try:
+            if probe.exists():
+                return True
+        except OSError:
+            continue
+    return False
+
+
+def extract_paths_from_text(text: str) -> List[str]:
+    if not text:
+        return []
+    candidates: List[str] = []
+    for raw in re.findall(r"[^\s`\"'()\[\]<>]+", text):
+        cleaned = strip_path_decoration(raw)
+        if not cleaned or "://" in cleaned:
+            continue
+        if "/" in cleaned or re.match(r"^[A-Za-z0-9_.-]+\.[A-Za-z0-9]{1,10}$", cleaned):
+            candidates.append(cleaned)
+    return candidates
+
+
+def to_rel_posix(raw_path: str, base_dir: Path, cwd: Optional[Path]) -> Optional[str]:
+    cleaned = strip_path_decoration(raw_path)
+    if not cleaned:
+        return None
+    p = Path(cleaned).expanduser()
+    base_resolved = base_dir.resolve()
+
+    if p.is_absolute():
+        for candidate, root in ((p, base_dir), (p.resolve(), base_resolved)):
+            try:
+                rel = candidate.relative_to(root)
+                return rel.as_posix() + ("/" if candidate.is_dir() else "")
+            except ValueError:
+                continue
+        return None
+
+    # Prefer resolving relative paths against cwd when that lands inside base_dir,
+    # otherwise treat the path as relative to base_dir (common in user prompts).
+    if cwd is not None:
+        cwd_candidate = (cwd / p).resolve()
+        try:
+            rel = cwd_candidate.relative_to(base_resolved)
+            return rel.as_posix() + ("/" if cwd_candidate.is_dir() else "")
+        except ValueError:
+            pass
+
+    base_candidate = (base_resolved / p).resolve()
+    try:
+        rel = base_candidate.relative_to(base_resolved)
+        return rel.as_posix() + ("/" if base_candidate.is_dir() else "")
+    except ValueError:
+        return None
+
+
+def safe_conv_id(conversation_id: str) -> str:
+    sanitized = re.sub(r"[^A-Za-z0-9_.-]", "_", conversation_id or "default")
+    return sanitized[:128] or "default"
+
+
+def state_paths(conversation_id: str) -> Tuple[Path, Path, Path]:
+    STATE_DIR.mkdir(parents=True, exist_ok=True)
+    cid = safe_conv_id(conversation_id)
+    return (
+        STATE_DIR / f"{cid}.lock",
+        STATE_DIR / f"{cid}.json",
+        STATE_DIR / f"{cid}.paths",
+    )
+
+
+def load_state(state_file: Path) -> Dict[str, Any]:
+    if not state_file.exists():
+        return {"session_initialized": False, "injected_rules": [], "transcript_offset": 0}
+    try:
+        data = json.loads(state_file.read_text(encoding="utf-8"))
+        if isinstance(data, dict):
+            return data
+    except (OSError, json.JSONDecodeError):
+        pass
+    return {"session_initialized": False, "injected_rules": [], "transcript_offset": 0}
+
+
+def save_state(state_file: Path, state: Dict[str, Any]) -> None:
+    tmp = state_file.with_suffix(".json.tmp")
+    tmp.write_text(json.dumps(state), encoding="utf-8")
+    os.replace(tmp, state_file)
+
+
+def read_transcript_paths(
+    transcript_path: Optional[str],
+    offset: int,
+    bases: Sequence[Path],
+    cwd: Optional[Path],
+) -> Tuple[List[str], int]:
+    if not transcript_path:
+        return [], offset
+    tpath = Path(transcript_path).expanduser()
+    if not tpath.is_file():
+        return [], offset
+
+    extracted: List[str] = []
+    try:
+        size = tpath.stat().st_size
+        start = offset if 0 <= offset <= size else 0
+        with tpath.open("rb") as fh:
+            fh.seek(start)
+            chunk = fh.read()
+            new_offset = fh.tell()
+    except OSError:
+        return [], offset
+
+    for line in chunk.decode("utf-8", errors="replace").splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            step = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if not isinstance(step, dict):
+            continue
+        tool_calls = step.get("tool_calls")
+        if isinstance(tool_calls, list):
+            for tc in tool_calls:
+                if not isinstance(tc, dict):
+                    continue
+                tname = str(tc.get("name") or "")
+                targs = tc.get("args") if tc.get("args") is not None else tc.get("arguments")
+                extracted.extend(extract_paths_from_tool_args(tname, targs, bases, cwd))
+    return extracted, new_offset
+
+
+def build_startup_message(unconditional: Sequence[Rule], scoped: Sequence[Rule]) -> Optional[str]:
+    sections: List[str] = []
+    if unconditional:
+        parts = ["Loaded unconditional project rules from `.claude/rules/`:"]
+        for rule in unconditional:
+            parts.append(f"\n### Rule: {rule.display_path}\n{rule.body}")
+        sections.append("\n".join(parts))
+
+    if scoped:
+        lines = [
+            "Path-scoped project rules exist in `.claude/rules/` and are automatically injected when matching files are read, edited, or mentioned. Before creating a new file in an untouched directory, read any matching rule first:"
+        ]
+        for rule in scoped:
+            globs = ", ".join(f"`{p}`" for p in rule.paths)
+            lines.append(f"- `{rule.display_path}` (paths: {globs})")
+        sections.append("\n".join(lines))
+
+    if not sections:
+        return None
+    return "\n\n".join(sections)
+
+
+def build_dynamic_message(matched_rules: Sequence[Rule]) -> Optional[str]:
+    if not matched_rules:
+        return None
+    parts = ["Loaded path-scoped `.claude/rules/` matching recently referenced files:"]
+    for rule in matched_rules:
+        globs = ", ".join(f"`{p}`" for p in rule.paths)
+        parts.append(f"\n### Rule: {rule.display_path} (paths: {globs})\n{rule.body}")
+    return "\n".join(parts)
+
+
+def make_inject_response(messages: Sequence[str]) -> Dict[str, Any]:
+    non_empty = [m for m in messages if m]
+    if not non_empty:
+        return {}
+    return {
+        "injectSteps": [
+            {"systemMessage": {"systemMessage": msg}}
+            for msg in non_empty
+        ]
+    }
+
+
+def handle_post_tool_use(payload: Dict[str, Any], bases: Sequence[Path], cwd: Optional[Path]) -> Dict[str, Any]:
+    tool_call = payload.get("toolCall")
+    if not isinstance(tool_call, dict):
+        return {}
+    tname = str(tool_call.get("name") or "")
+    paths = extract_paths_from_tool_args(tname, tool_call.get("args"), bases, cwd)
+    if not paths:
+        return {}
+
+    lock_file, _, paths_file = state_paths(str(payload.get("conversationId") or ""))
+    with lock_file.open("a+") as lf:
+        fcntl.flock(lf.fileno(), fcntl.LOCK_EX)
+        try:
+            with paths_file.open("a", encoding="utf-8") as pf:
+                for p in paths:
+                    pf.write(p + "\n")
+        finally:
+            fcntl.flock(lf.fileno(), fcntl.LOCK_UN)
+    return {}
+
+
+def handle_session_start(payload: Dict[str, Any], rules: Sequence[Rule]) -> Dict[str, Any]:
+    lock_file, state_file, _ = state_paths(str(payload.get("conversationId") or ""))
+    unconditional = [r for r in rules if not r.paths]
+    scoped = [r for r in rules if r.paths]
+
+    with lock_file.open("a+") as lf:
+        fcntl.flock(lf.fileno(), fcntl.LOCK_EX)
+        try:
+            state = load_state(state_file)
+            injected: Set[str] = set(state.get("injected_rules") or [])
+            new_unconditional = [r for r in unconditional if r.real_path not in injected]
+            for r in new_unconditional:
+                injected.add(r.real_path)
+
+            show_scoped = scoped if not state.get("session_initialized") else []
+            state["session_initialized"] = True
+            state["injected_rules"] = sorted(injected)
+            save_state(state_file, state)
+        finally:
+            fcntl.flock(lf.fileno(), fcntl.LOCK_UN)
+
+    msg = build_startup_message(new_unconditional, show_scoped)
+    return make_inject_response([msg] if msg else [])
+
+
+def handle_pre_invocation(
+    payload: Dict[str, Any],
+    bases: Sequence[Path],
+    rules: Sequence[Rule],
+    cwd: Optional[Path],
+) -> Dict[str, Any]:
+    lock_file, state_file, paths_file = state_paths(str(payload.get("conversationId") or ""))
+    messages: List[str] = []
+
+    with lock_file.open("a+") as lf:
+        fcntl.flock(lf.fileno(), fcntl.LOCK_EX)
+        try:
+            state = load_state(state_file)
+            injected: Set[str] = set(state.get("injected_rules") or [])
+
+            if not state.get("session_initialized"):
+                unconditional = [r for r in rules if not r.paths and r.real_path not in injected]
+                scoped = [r for r in rules if r.paths]
+                for r in unconditional:
+                    injected.add(r.real_path)
+                startup_msg = build_startup_message(unconditional, scoped)
+                if startup_msg:
+                    messages.append(startup_msg)
+                state["session_initialized"] = True
+
+            pending_paths: List[str] = []
+            if paths_file.exists():
+                try:
+                    pending_paths.extend(
+                        line.strip()
+                        for line in paths_file.read_text(encoding="utf-8", errors="replace").splitlines()
+                        if line.strip()
+                    )
+                    paths_file.unlink()
+                except OSError:
+                    pass
+
+            transcript_paths, new_offset = read_transcript_paths(
+                payload.get("transcriptPath"),
+                int(state.get("transcript_offset") or 0),
+                bases,
+                cwd,
+            )
+            state["transcript_offset"] = new_offset
+            pending_paths.extend(transcript_paths)
+            pending_paths.extend(extract_paths_from_text(str(payload.get("lastUserInput") or "")))
+
+            newly_matched: List[Rule] = []
+            for rule in rules:
+                if not rule.paths or rule.real_path in injected:
+                    continue
+                for raw_path in pending_paths:
+                    rel_posix = to_rel_posix(raw_path, rule.base_dir, cwd)
+                    if rel_posix and rule_matches_rel_path(rule.paths, rel_posix):
+                        newly_matched.append(rule)
+                        injected.add(rule.real_path)
+                        break
+
+            state["injected_rules"] = sorted(injected)
+            save_state(state_file, state)
+        finally:
+            fcntl.flock(lf.fileno(), fcntl.LOCK_UN)
+
+    dynamic_msg = build_dynamic_message(newly_matched)
+    if dynamic_msg:
+        messages.append(dynamic_msg)
+    return make_inject_response(messages)
+
+
+def run(payload: Dict[str, Any]) -> Dict[str, Any]:
+    event = str(payload.get("hookEventName") or "")
+    workspace_paths = payload.get("workspacePaths")
+    if not isinstance(workspace_paths, list):
+        workspace_paths = []
+    cwd_str = payload.get("cwd") if isinstance(payload.get("cwd"), str) else None
+    cwd = Path(cwd_str).expanduser().resolve() if cwd_str and Path(cwd_str).expanduser().exists() else None
+
+    bases = discover_rule_bases([str(p) for p in workspace_paths], cwd_str)
+    if not bases:
+        return {}
+
+    if event == "PostToolUse":
+        return handle_post_tool_use(payload, bases, cwd)
+
+    rules = discover_rules(bases)
+    if not rules:
+        return {}
+
+    if event == "SessionStart":
+        return handle_session_start(payload, rules)
+    if event == "PreInvocation":
+        return handle_pre_invocation(payload, bases, rules, cwd)
+    return {}
+
+
+def main() -> None:
+    try:
+        raw = sys.stdin.read()
+        payload = json.loads(raw) if raw.strip() else {}
+        if not isinstance(payload, dict):
+            payload = {}
+        result = run(payload)
+    except Exception:
+        result = {}
+    sys.stdout.write(json.dumps(result))
+
+
+if __name__ == "__main__":
+    main()

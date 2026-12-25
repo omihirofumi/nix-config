@@ -1,0 +1,130 @@
+{
+  "$schema": "https://raw.githubusercontent.com/JanDeDobbeleer/oh-my-posh/main/themes/schema.json",
+  "upgrade": {
+    "source": "cdn",
+    "interval": "168h",
+    "auto": false,
+    "notice": false
+  },
+  "blocks": [
+    {
+      "type": "prompt",
+      "alignment": "left",
+      "segments": [
+        {
+          "template": "{{ if .WSL }}WSL at {{ end }}{{ .Icon }}",
+          "foreground": "#FF9F1C",
+          "type": "os",
+          "style": "powerline"
+        },
+        {
+          "template": "{{ if .Env.DEVBOX_SHELL_ENABLED }} devbox {{ end }}",
+          "foreground": "#2EC4B6",
+          "type": "text",
+          "style": "plain"
+        },
+        {
+          "options": {
+            "style": "full"
+          },
+          "template": " {{ .Path }} ",
+          "foreground": "#FFB703",
+          "type": "path",
+          "style": "plain"
+        },
+        {
+          "options": {
+            "disable_with_jj": true,
+            "untracked_modes": {
+              "*": "no"
+            }
+          },
+          "cache": {
+            "duration": "10s",
+            "strategy": "folder"
+          },
+          "template": ":: {{ .HEAD }}{{ if .BranchStatus }} {{ .BranchStatus }}{{ end }}{{ if .Staging.Changed }} \uf046 {{ .Staging.String }}{{ end }}{{ if and (.Working.Changed) (.Staging.Changed) }} |{{ end }}{{ if .Working.Changed }} \uf044 {{ .Working.String }}{{ end }} ",
+          "foreground": "#F77F00",
+          "type": "git",
+          "style": "plain"
+        },
+        {
+          "cache": {
+            "duration": "10s",
+            "strategy": "folder"
+          },
+          "template": ":: jj\uf1fa{{ .ChangeID }}{{ if .ClosestBookmarks }} {{ index (splitList \" \" .ClosestBookmarks) 0 }}{{ end }}{{ if .Working.Changed }} \uf044 {{ .Working.String }}{{ end }} ",
+          "foreground": "#E76F51",
+          "type": "jujutsu",
+          "style": "plain"
+        }
+      ]
+    },
+    {
+      "type": "prompt",
+      "alignment": "right",
+      "segments": [
+        {
+          "template": "{{ if gt .Jobs 0 }}| \uf013 {{ .Jobs }} {{ end }}",
+          "foreground": "#2EC4B6",
+          "type": "text",
+          "style": "plain"
+        },
+        {
+          "template": "| root ",
+          "foreground": "#D62828",
+          "type": "root",
+          "style": "plain"
+        },
+        {
+          "template": "| \ue798 {{ if .Error }}{{ .Error }}{{ else }}{{ .Full }}{{ end }} ",
+          "foreground": "#FF9F1C",
+          "type": "dart",
+          "style": "powerline"
+        },
+        {
+          "template": "| \ue718 {{ if .PackageManagerIcon }}{{ .PackageManagerIcon }} {{ end }}{{ .Full }} ",
+          "foreground": "#FFB703",
+          "type": "node",
+          "style": "powerline"
+        },
+        {
+          "options": {
+            "display_mode": "context",
+            "fetch_virtual_env": true
+          },
+          "template": "| \ue235 {{ .Venv }} ",
+          "foreground": "#F77F00",
+          "type": "python",
+          "style": "plain"
+        },
+        {
+          "template": "| ☸ {{ .Context }}{{ if .Namespace }}:{{ .Namespace }}{{ end }} ",
+          "foreground": "#326CE5",
+          "type": "kubectl",
+          "style": "plain"
+        }
+      ]
+    },
+    {
+      "type": "prompt",
+      "alignment": "left",
+      "newline": true,
+      "segments": [
+        {
+          "options": {
+            "always_enabled": true
+          },
+          "template": "➜ ",
+          "foreground": "#FF9F1C",
+          "type": "status",
+          "style": "powerline",
+          "foreground_templates": [
+            "{{ if gt .Code 0 }}#D62828{{ end }}"
+          ]
+        }
+      ]
+    }
+  ],
+  "version": 4
+}

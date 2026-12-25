@@ -1,0 +1,11 @@
+#!/bin/sh
+set -eu
+
+if command -v pbcopy >/dev/null 2>&1; then
+  exec pbcopy
+fi
+
+encoded=$(base64 | tr -d '\n')
+if ! (printf '\033]52;c;%s\a' "$encoded" > /dev/tty) 2>/dev/null; then
+  printf '\033]52;c;%s\a' "$encoded"
+fi

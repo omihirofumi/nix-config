@@ -1,0 +1,95 @@
+{ pkgs, ... }:
+
+{
+  imports = [
+    ./hardware-configuration.nix
+  ];
+
+  nixpkgs.config.allowUnfree = true;
+
+  boot.loader.systemd-boot.enable = true;
+  boot.loader.efi.canTouchEfiVariables = true;
+
+  nix.settings = {
+    experimental-features = [
+      "nix-command"
+      "flakes"
+    ];
+    trusted-users = [
+      "root"
+      "@wheel"
+    ];
+  };
+  nix.gc = {
+    automatic = true;
+    dates = "weekly";
+    options = "--delete-older-than 14d";
+  };
+  nix.optimise.automatic = true;
+
+  zramSwap.enable = true;
+  environment.variables.CARGO_BUILD_JOBS = "8";
+
+  services.qemuGuest.enable = true;
+  services.fstrim.enable = true;
+
+  networking.hostName = "dev";
+  time.timeZone = "Asia/Tokyo";
+  i18n.defaultLocale = "en_US.UTF-8";
+  i18n.supportedLocales = [
+    "en_US.UTF-8/UTF-8"
+    "ja_JP.UTF-8/UTF-8"
+  ];
+
+  services.openssh = {
+    enable = true;
+    settings = {
+      PermitRootLogin = "no";
+      PasswordAuthentication = false;
+    };
+  };
+
+  services.tailscale.enable = true;
+
+  networking.firewall = {
+    enable = true;
+    trustedInterfaces = [ "tailscale0" ];
+    allowedTCPPorts = [ 5000 ];
+  };
+
+  services.dockerRegistry = {
+    enable = true;
+    listenAddress = "0.0.0.0";
+    port = 5000;
+    enableDelete = true;
+    enableGarbageCollect = true;
+  };
+
+  virtualisation.docker.enable = true;
+
+  programs.zsh.enable = true;
+
+  users.users.hirofumiomi = {
+    isNormalUser = true;
+    linger = true;
+    shell = pkgs.zsh;
+    extraGroups = [
+      "wheel"
+      "docker"
+    ];
+    openssh.authorizedKeys.keys = [
+      "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEknsZ4yfcSw8CjYiNikL4PwxOH0tTpM2c9qxTny11u1 GitHub"
+      "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIECFKR8X2v9df4Cx/RiSl2YMLxlYeFlLp0hLW2wQJWVR id_ed25519_github"
+      "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIIFpU/MfPdRhEqAmUKvoMX31i3ANXhVeIU6mG3PpAqH+ omihirofumi@gmail.com"
+    ];
+  };
+  security.sudo.wheelNeedsPassword = false;
+
+  environment.systemPackages = with pkgs; [
+    git
+    curl
+    vim
+  ];
+
+  system.stateVersion = "26.11";
+}

@@ -1,0 +1,30 @@
+{
+  "claude-rules-loader": {
+    "SessionStart": [
+      {
+        "type": "command",
+        "command": "~/.local/bin/agy-claude-rules-hook",
+        "timeout": 10
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "read_file|edit_file|write_file|view_file|write_to_file|replace_file_content|multi_replace_file_content",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "~/.local/bin/agy-claude-rules-hook",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "PreInvocation": [
+      {
+        "type": "command",
+        "command": "~/.local/bin/agy-claude-rules-hook",
+        "timeout": 10
+      }
+    ]
+  }
+}
