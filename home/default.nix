@@ -2,6 +2,7 @@
   config,
   lib,
   pkgs,
+  osConfig ? null,
   ...
 }:
 
@@ -62,5 +63,15 @@ in
     enable = pkgs.stdenv.hostPlatform.isLinux;
     sshGuard = false;
   };
-  services.rex.enable = pkgs.stdenv.hostPlatform.isLinux;
+  services.rex = {
+    enable = pkgs.stdenv.hostPlatform.isLinux;
+    tailscale = {
+      enable = pkgs.stdenv.hostPlatform.isLinux;
+      hostname =
+        if osConfig != null && osConfig ? networking.hostName then
+          "${osConfig.networking.hostName}-rex"
+        else
+          "rex";
+    };
+  };
 }
