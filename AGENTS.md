@@ -6,7 +6,7 @@ This repository manages NixOS (`hosts/dev`, `x86_64-linux`) and macOS via `nix-d
 
 - `hosts/<host>/`: Host-specific system modules (`NixOS` or `nix-darwin`, plus macOS Homebrew casks).
 - `home/`: Shared Home Manager configuration (`default.nix`, `zsh.nix`, `helix.nix`, `vcs.nix`, `files.nix`).
-- `pkgs/`: Custom derivations (`agy.nix`, `kakehashi.nix`, `prpr.nix`).
+- `pkgs/`: Custom derivations (`kakehashi.nix`, `prpr.nix`).
 - `shells/`: Per-language development shells (`default`, `ts`, `go`, `rust`, `zig`, `lean`).
 - `.config/`, `.claude/skills/`, `.local/bin/`: Static assets and helper scripts. Note that `home/files.nix` uses `mkOutOfStoreSymlink` for live-editable files (`.config/agents/AGENTS.md`, `.config/rex`, `.config/gemini/hooks.json`, `.claude/skills/*`) and store copies for the rest.
 

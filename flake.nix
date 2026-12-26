@@ -13,6 +13,7 @@
       inputs.nixpkgs.follows = "nixpkgs";
     };
     rex.url = "https://pkgs.superlogical.com/rex/nix/stable.tar.gz";
+    llm-agents.url = "github:numtide/llm-agents.nix";
   };
 
   outputs =
@@ -33,14 +34,13 @@
       perSystem =
         { pkgs, system, ... }:
         let
-          agy = pkgs.callPackage ./pkgs/agy.nix { };
           kakehashi = pkgs.callPackage ./pkgs/kakehashi.nix { };
           prpr = pkgs.callPackage ./pkgs/prpr.nix { };
         in
         {
           formatter = pkgs.nixfmt;
           packages = {
-            inherit agy kakehashi prpr;
+            inherit kakehashi prpr;
           };
           devShells = import ./shells { inherit pkgs; };
         };

@@ -1,5 +1,6 @@
 {
   config,
+  inputs,
   lib,
   pkgs,
   osConfig ? null,
@@ -7,7 +8,7 @@
 }:
 
 let
-  agy = pkgs.callPackage ../pkgs/agy.nix { };
+  llmAgents = inputs.llm-agents.packages.${pkgs.stdenv.hostPlatform.system};
   kakehashi = pkgs.callPackage ../pkgs/kakehashi.nix { };
   prpr = pkgs.callPackage ../pkgs/prpr.nix { };
 in
@@ -35,10 +36,10 @@ in
   };
 
   home.packages = with pkgs; [
-    agy
+    llmAgents.antigravity-cli
     bat
-    claude-code
-    codex
+    llmAgents.claude-code
+    llmAgents.codex
     eza
     fd
     gh-dash
