@@ -1,4 +1,4 @@
-{ lib, pkgs, ... }:
+{ ... }:
 
 {
   programs.git = {
@@ -20,16 +20,17 @@
       };
       merge.conflictStyle = "zdiff3";
       rebase.autoSquash = true;
-      credential."https://github.com".helper = [
-        ""
-        "!${lib.getExe pkgs.gh} auth git-credential"
-      ];
-      credential."https://gist.github.com".helper = [
-        ""
-        "!${lib.getExe pkgs.gh} auth git-credential"
-      ];
       ghq.root = "~/ghq/hobby";
       ghq."https://github.com/alpdr/".root = "~/ghq/work";
+    };
+  };
+
+  programs.gh = {
+    enable = true;
+    gitCredentialHelper.enable = true;
+    settings = {
+      git_protocol = "https";
+      aliases.co = "pr checkout";
     };
   };
 

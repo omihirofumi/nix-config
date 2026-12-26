@@ -41,7 +41,6 @@ in
     codex
     eza
     fd
-    gh
     gh-dash
     ghq
     jq
