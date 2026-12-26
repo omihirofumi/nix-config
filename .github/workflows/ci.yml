@@ -1,0 +1,72 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7.0.1
+
+      - name: Install Nix
+        uses: cachix/install-nix-action@v32.1.1
+        with:
+          github_access_token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Check Nix formatting
+        run: |
+          git ls-files -z '*.nix' | xargs -0 nix fmt -- --check
+
+      - name: Evaluate host derivations
+        id: eval
+        run: |
+          dev_drv=$(nix eval --raw .#nixosConfigurations.dev.config.system.build.toplevel.drvPath)
+          negi_drv=$(nix eval --raw .#darwinConfigurations.negi.config.system.build.toplevel.drvPath)
+          printf 'dev_drv=%s\n' "$dev_drv" >>"$GITHUB_OUTPUT"
+          printf 'negi_drv=%s\n' "$negi_drv" >>"$GITHUB_OUTPUT"
+          printf 'dev:  %s\nnegi: %s\n' "$dev_drv" "$negi_drv"
+
+      - name: Scan derivations with vulnix
+        env:
+          DEV_DRV: ${{ steps.eval.outputs.dev_drv }}
+          NEGI_DRV: ${{ steps.eval.outputs.negi_drv }}
+        run: |
+          vulnix_json="${RUNNER_TEMP}/vulnix.json"
+          set +e
+          nix run --inputs-from . nixpkgs#vulnix -- --json "$DEV_DRV" "$NEGI_DRV" >"$vulnix_json"
+          rc=$?
+          set -e
+          if [ "$rc" -ne 0 ] && [ "$rc" -ne 1 ] && [ "$rc" -ne 2 ]; then
+            exit "$rc"
+          fi
+          if [ ! -s "$vulnix_json" ]; then
+            printf '[]\n' >"$vulnix_json"
+          fi
+          pkg_count=$(jq 'length' "$vulnix_json")
+          cve_count=$(jq '[.[].affected_by[]] | unique | length' "$vulnix_json")
+          {
+            printf '## Vulnix CVE Report\n\n'
+            printf -- '- Affected derivations: **%s**\n' "$pkg_count"
+            printf -- '- Unique CVEs: **%s**\n\n' "$cve_count"
+            if [ "$pkg_count" -gt 0 ]; then
+              printf '| Package | Max CVSSv3 | CVEs |\n'
+              printf '| --- | --- | --- |\n'
+              jq -r '
+                sort_by(-([.cvssv3_basescore[]?] | max // 0))
+                | .[]
+                | "| `\(.name)` | \(([.cvssv3_basescore[]?] | max // "N/A")) | \(.affected_by | join(", ")) |"
+              ' "$vulnix_json"
+            fi
+          } >>"$GITHUB_STEP_SUMMARY"
