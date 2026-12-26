@@ -1,4 +1,4 @@
-{ ... }:
+{ lib, pkgs, ... }:
 
 {
   programs.git = {
@@ -20,7 +20,14 @@
       };
       merge.conflictStyle = "zdiff3";
       rebase.autoSquash = true;
-      url."git@github.com:".pushInsteadOf = "https://github.com/";
+      credential."https://github.com".helper = [
+        ""
+        "!${lib.getExe pkgs.gh} auth git-credential"
+      ];
+      credential."https://gist.github.com".helper = [
+        ""
+        "!${lib.getExe pkgs.gh} auth git-credential"
+      ];
       ghq.root = "~/ghq/hobby";
       ghq."https://github.com/alpdr/".root = "~/ghq/work";
     };
