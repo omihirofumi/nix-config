@@ -1,3 +1,4 @@
+#include <ApplicationServices/ApplicationServices.h>
 #include <Carbon/Carbon.h>
 #include <CoreFoundation/CoreFoundation.h>
 #include <arpa/inet.h>
@@ -17,6 +18,12 @@
 
 static const char NOTIFY_PAYLOAD[] = "HXIME01\n";
 static const size_t NOTIFY_PAYLOAD_LEN = 8;
+
+static CFMachPortRef g_event_tap = NULL;
+static CFRunLoopSourceRef g_event_tap_source = NULL;
+static CGEventSourceRef g_event_source = NULL;
+static bool g_swallow_j_up = false;
+static bool g_swallow_quote_up = false;
 
 static bool is_loopback_or_tailscale_ipv4(uint32_t host_order_ip) {
   return ((host_order_ip & 0xff000000U) == 0x7f000000U) ||
@@ -128,6 +135,133 @@ static void select_ascii_input_source(void) {
   }
 }
 
+static void post_jis_ime_key(CGEventTapProxy proxy, CGKeyCode keycode) {
+  if (g_event_source == NULL) {
+    g_event_source = CGEventSourceCreate(kCGEventSourceStatePrivate);
+    if (g_event_source == NULL) {
+      return;
+    }
+  }
+
+  CGEventRef down = CGEventCreateKeyboardEvent(g_event_source, keycode, true);
+  if (down != NULL) {
+    CGEventSetFlags(down, 0);
+    CGEventTapPostEvent(proxy, down);
+    CFRelease(down);
+  }
+
+  CGEventRef up = CGEventCreateKeyboardEvent(g_event_source, keycode, false);
+  if (up != NULL) {
+    CGEventSetFlags(up, 0);
+    CGEventTapPostEvent(proxy, up);
+    CFRelease(up);
+  }
+}
+
+static CGEventRef on_key_event(CGEventTapProxy proxy, CGEventType type,
+                               CGEventRef event, void *user_info) {
+  (void)user_info;
+
+  if (type == kCGEventTapDisabledByTimeout ||
+      type == kCGEventTapDisabledByUserInput) {
+    if (g_event_tap != NULL) {
+      CGEventTapEnable(g_event_tap, true);
+    }
+    return event;
+  }
+
+  int64_t keycode =
+      CGEventGetIntegerValueField(event, kCGKeyboardEventKeycode);
+
+  if (type == kCGEventKeyUp) {
+    if (keycode == kVK_ANSI_Quote && g_swallow_quote_up) {
+      g_swallow_quote_up = false;
+      return NULL;
+    }
+    if (keycode == kVK_ANSI_J && g_swallow_j_up) {
+      g_swallow_j_up = false;
+      return NULL;
+    }
+    return event;
+  }
+
+  if (type == kCGEventKeyDown) {
+    const CGEventFlags relevant =
+        kCGEventFlagMaskControl | kCGEventFlagMaskShift |
+        kCGEventFlagMaskCommand | kCGEventFlagMaskAlternate;
+    if ((CGEventGetFlags(event) & relevant) == kCGEventFlagMaskControl) {
+      bool is_repeat =
+          CGEventGetIntegerValueField(event, kCGKeyboardEventAutorepeat) != 0;
+      if (keycode == kVK_ANSI_Quote) {
+        g_swallow_quote_up = true;
+        if (!is_repeat) {
+          post_jis_ime_key(proxy, kVK_JIS_Eisu);
+        }
+        return NULL;
+      }
+      if (keycode == kVK_ANSI_J) {
+        g_swallow_j_up = true;
+        if (!is_repeat) {
+          post_jis_ime_key(proxy, kVK_JIS_Kana);
+        }
+        return NULL;
+      }
+    }
+  }
+
+  return event;
+}
+
+static bool try_enable_event_tap(void) {
+  if (g_event_tap != NULL) {
+    return true;
+  }
+  if (!AXIsProcessTrusted()) {
+    return false;
+  }
+
+  CGEventMask mask =
+      CGEventMaskBit(kCGEventKeyDown) | CGEventMaskBit(kCGEventKeyUp);
+  CFMachPortRef tap = CGEventTapCreate(kCGSessionEventTap, kCGHeadInsertEventTap,
+                                       kCGEventTapOptionDefault, mask,
+                                       on_key_event, NULL);
+  if (tap == NULL) {
+    return false;
+  }
+
+  CFRunLoopSourceRef source =
+      CFMachPortCreateRunLoopSource(kCFAllocatorDefault, tap, 0);
+  if (source == NULL) {
+    CFRelease(tap);
+    return false;
+  }
+
+  CFRunLoopAddSource(CFRunLoopGetMain(), source, kCFRunLoopCommonModes);
+  CGEventTapEnable(tap, true);
+  g_event_tap = tap;
+  g_event_tap_source = source;
+  return true;
+}
+
+static void prompt_accessibility_once(void) {
+  const void *keys[] = { kAXTrustedCheckOptionPrompt };
+  const void *values[] = { kCFBooleanTrue };
+  CFDictionaryRef options = CFDictionaryCreate(
+      kCFAllocatorDefault, keys, values, 1, &kCFTypeDictionaryKeyCallBacks,
+      &kCFTypeDictionaryValueCallBacks);
+  if (options != NULL) {
+    (void)AXIsProcessTrustedWithOptions(options);
+    CFRelease(options);
+  }
+}
+
+static void on_retry_event_tap_timer(CFRunLoopTimerRef timer, void *info) {
+  (void)info;
+  if (try_enable_event_tap()) {
+    CFRunLoopTimerInvalidate(timer);
+  }
+}
+
 static void on_udp_readable(CFSocketRef s, CFSocketCallBackType type,
                             CFDataRef address, const void *data, void *info) {
   (void)type;
@@ -209,18 +343,43 @@ int main(void) {
     return 1;
   }
 
-  CFRunLoopSourceRef source =
+  CFRunLoopSourceRef udp_source =
       CFSocketCreateRunLoopSource(kCFAllocatorDefault, cfsock, 0);
-  if (source == NULL) {
+  if (udp_source == NULL) {
     fprintf(stderr, "failed to create CFRunLoopSource\n");
     CFRelease(cfsock);
     return 1;
   }
 
-  CFRunLoopAddSource(CFRunLoopGetMain(), source, kCFRunLoopCommonModes);
+  CFRunLoopAddSource(CFRunLoopGetMain(), udp_source, kCFRunLoopCommonModes);
+
+  CFRunLoopTimerRef retry_timer = NULL;
+  if (!try_enable_event_tap()) {
+    prompt_accessibility_once();
+    retry_timer = CFRunLoopTimerCreate(
+        kCFAllocatorDefault, CFAbsoluteTimeGetCurrent() + 2.0, 2.0, 0, 0,
+        on_retry_event_tap_timer, NULL);
+    if (retry_timer != NULL) {
+      CFRunLoopAddTimer(CFRunLoopGetMain(), retry_timer, kCFRunLoopCommonModes);
+    }
+  }
+
   CFRunLoopRun();
 
-  CFRelease(source);
+  if (retry_timer != NULL) {
+    CFRunLoopTimerInvalidate(retry_timer);
+    CFRelease(retry_timer);
+  }
+  if (g_event_tap_source != NULL) {
+    CFRelease(g_event_tap_source);
+  }
+  if (g_event_tap != NULL) {
+    CFRelease(g_event_tap);
+  }
+  if (g_event_source != NULL) {
+    CFRelease(g_event_source);
+  }
+  CFRelease(udp_source);
   CFRelease(cfsock);
   return 0;
 }

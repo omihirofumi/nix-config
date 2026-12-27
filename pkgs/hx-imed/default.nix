@@ -11,7 +11,11 @@ stdenv.mkDerivation {
 
   buildPhase = ''
     runHook preBuild
-    $CC -O2 -Wall -Wextra hx-imed.c -framework Carbon -framework CoreFoundation -o hx-imed
+    $CC -O2 -Wall -Wextra hx-imed.c \
+      -framework ApplicationServices \
+      -framework Carbon \
+      -framework CoreFoundation \
+      -o hx-imed
     runHook postBuild
   '';
 
@@ -22,7 +26,7 @@ stdenv.mkDerivation {
   '';
 
   meta = {
-    description = "Switch macOS input source to an ASCII-capable layout on UDP requests from hx-ime";
+    description = "Switch macOS input source via hx-ime UDP requests and Ctrl+J/Ctrl+' hotkeys";
     platforms = lib.platforms.darwin;
     mainProgram = "hx-imed";
   };

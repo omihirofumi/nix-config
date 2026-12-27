@@ -160,25 +160,6 @@
       zle -N fzf-src
       bindkey '^g' fzf-src
 
-      function fzf-dev () {
-        local selected_dir
-        selected_dir=$(find "$HOME/Development" -type d -mindepth 1 -maxdepth 3 \
-          -not -path "*/.*" \
-          -not -path "*/node_modules*" \
-          -not -path "*/target*" \
-          -not -path "*/build*" | \
-          sed "s|$HOME/||" | \
-          fzf --reverse --preview "ls -la ~/{}"
-        )
-        if [ -n "$selected_dir" ]; then
-          BUFFER="cd ~/$selected_dir"
-          zle accept-line
-        fi
-        zle clear-screen
-      }
-      zle -N fzf-dev
-      bindkey '^j' fzf-dev
-
       function pr() {
         if [ "$1" = "-a" ]; then
           (cd "$HOME" && gh dash)
