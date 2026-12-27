@@ -57,10 +57,20 @@
 
   services.tailscale.enable = true;
 
+  networking.interfaces.ens19 = {
+    useDHCP = false;
+    ipv4.addresses = [
+      {
+        address = "10.200.0.2";
+        prefixLength = 24;
+      }
+    ];
+  };
+
   networking.firewall = {
     enable = true;
     trustedInterfaces = [ "tailscale0" ];
-    allowedTCPPorts = [ 5000 ];
+    interfaces.ens19.allowedTCPPorts = [ 5000 ];
   };
 
   services.dockerRegistry = {
