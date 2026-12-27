@@ -78,6 +78,7 @@
           "exec"
           "Review the diff, then commit and use `jj commit -m 'message'`. Follow conventional commits. Do nothing else."
         ];
+        dif = [ "diff" ];
         pull = [
           "util"
           "exec"
