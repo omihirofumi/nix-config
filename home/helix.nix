@@ -1,4 +1,4 @@
-{ pkgs, ... }:
+{ lib, pkgs, ... }:
 
 let
   gitBlameCmd = [
@@ -11,6 +11,7 @@ in
   programs.helix = {
     enable = true;
     defaultEditor = true;
+    package = pkgs.callPackage ../pkgs/hx-ime { };
 
     settings = {
       theme = "catppuccin_mocha";
@@ -240,4 +241,16 @@ in
 
   xdg.configFile."helix/themes".source = ../.config/helix/themes;
   xdg.configFile."helix/unicode-input".source = ../.config/helix/unicode-input;
+
+  launchd.agents = lib.optionalAttrs pkgs.stdenv.hostPlatform.isDarwin {
+    hx-imed = {
+      enable = true;
+      config = {
+        ProgramArguments = [ "${pkgs.callPackage ../pkgs/hx-imed { }}/bin/hx-imed" ];
+        KeepAlive = true;
+        RunAtLoad = true;
+        ProcessType = "Interactive";
+      };
+    };
+  };
 }
