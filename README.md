@@ -26,7 +26,7 @@ nix flake update rex
 nix flake update llm-agents
 ```
 
-更新後に `nh darwin switch` / `nh os switch` で反映する。独自パッケージ（`pkgs/prpr.nix`・`pkgs/kakehashi.nix`）はファイル内の `version` とハッシュを更新する。
+更新後に `nh darwin switch` / `nh os switch` で反映する。独自パッケージ（`pkgs/prpr.nix`・`pkgs/kakehashi.nix`・`pkgs/imo.nix`）はファイル内の `version` とハッシュを更新する。
 
 ## 言語別開発シェル (`devShells`)
 

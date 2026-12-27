@@ -1,12 +1,9 @@
 {
-  config,
-  lib,
   pkgs,
   ...
 }:
 
 let
-  hxImed = pkgs.callPackage ../pkgs/hx-imed { };
   gitBlameCmd = [
     '':insert-output cd "$(dirname "%{file_path_absolute}")"; tig blame +%{cursor_line} "$(basename "%{file_path_absolute}")" < /dev/tty > /dev/tty 2>&1; printf "\x1b[?1049h\x1b[?2004h" > /dev/tty''
     ":redraw"
@@ -17,7 +14,6 @@ in
   programs.helix = {
     enable = true;
     defaultEditor = true;
-    package = pkgs.callPackage ../pkgs/hx-ime { };
 
     settings = {
       theme = "catppuccin_mocha";
@@ -243,37 +239,4 @@ in
 
   xdg.configFile."helix/themes".source = ../.config/helix/themes;
   xdg.configFile."helix/unicode-input".source = ../.config/helix/unicode-input;
-
-  home.activation = lib.optionalAttrs pkgs.stdenv.hostPlatform.isDarwin {
-    installHxImed = lib.hm.dag.entryBetween [ "setupLaunchAgents" ] [ "writeBoundary" ] ''
-      src="${hxImed}/bin/hx-imed"
-      dst="$HOME/.local/libexec/hx-imed"
-      state="$HOME/.local/libexec/.hx-imed.src"
-      if [ ! -x "$dst" ] || [ ! -f "$state" ] || [ "$(cat "$state")" != "$src" ]; then
-        run mkdir -p "$HOME/.local/libexec"
-        tmp="$dst.tmp.$$"
-        run rm -f "$tmp"
-        run cp "$src" "$tmp"
-        run chmod 755 "$tmp"
-        run /usr/bin/codesign -s - -f --identifier com.omihirofumi.hx-imed "$tmp" >/dev/null
-        run mv -f "$tmp" "$dst"
-        if [ -z "''${DRY_RUN:-}" ]; then
-          printf '%s\n' "$src" >"$state"
-        fi
-      fi
-    '';
-  };
-
-  launchd.agents = lib.optionalAttrs pkgs.stdenv.hostPlatform.isDarwin {
-    hx-imed = {
-      enable = true;
-      restartTriggers = [ hxImed ];
-      config = {
-        ProgramArguments = [ "${config.home.homeDirectory}/.local/libexec/hx-imed" ];
-        KeepAlive = true;
-        RunAtLoad = true;
-        ProcessType = "Interactive";
-      };
-    };
-  };
 }

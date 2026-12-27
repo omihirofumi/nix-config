@@ -16,6 +16,7 @@ in
   imports = [
     ./zsh.nix
     ./helix.nix
+    ./imo.nix
     ./vcs.nix
     ./files.nix
   ];

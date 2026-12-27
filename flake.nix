@@ -36,15 +36,14 @@
         let
           kakehashi = pkgs.callPackage ./pkgs/kakehashi.nix { };
           prpr = pkgs.callPackage ./pkgs/prpr.nix { };
-          hx-ime = pkgs.callPackage ./pkgs/hx-ime { };
         in
         {
           formatter = pkgs.nixfmt;
           packages = {
-            inherit kakehashi prpr hx-ime;
+            inherit kakehashi prpr;
           }
           // pkgs.lib.optionalAttrs pkgs.stdenv.hostPlatform.isDarwin {
-            hx-imed = pkgs.callPackage ./pkgs/hx-imed { };
+            imo = pkgs.callPackage ./pkgs/imo.nix { };
           };
           devShells = import ./shells { inherit pkgs; };
         };
