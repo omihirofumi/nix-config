@@ -12,11 +12,11 @@ let
 in
 stdenvNoCC.mkDerivation rec {
   pname = "imo";
-  version = "0.1.2";
+  version = "0.1.3";
 
   src = fetchurl {
     url = "https://github.com/omihirofumi/imo/releases/download/v${version}/imo-v${version}-aarch64-apple-darwin.tar.gz";
-    sha256 = "947913c03ed01733f653504e460ddd885ace282a53ea432a2dc127910c616ed4";
+    sha256 = "1b2fc0c4dd0e01da2a82cffff3c678a80ded2446f21b94134f69432cfb88b4b4";
   };
 
   sourceRoot = ".";
