@@ -24,6 +24,12 @@
           "style": "plain"
         },
         {
+          "template": " nix({{ .Type }}) ",
+          "foreground": "#7EB8DA",
+          "type": "nix-shell",
+          "style": "plain"
+        },
+        {
           "options": {
             "style": "full"
           },
