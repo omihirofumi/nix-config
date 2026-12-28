@@ -6,16 +6,16 @@
 
 rustPlatform.buildRustPackage rec {
   pname = "prpr";
-  version = "0.35.0";
+  version = "0.36.0";
 
   src = fetchFromGitHub {
     owner = "omihirofumi";
     repo = "prpr";
     rev = "v${version}";
-    hash = "sha256-mCsb+HjfAQSHMfP+IFkcMyd3YA/Dg8Q/E4el9cfu+rM=";
+    hash = "sha256-S1cA9WOIUTCVk9GuFn4TdaH9/8MYITP5vWbOAi+qJZ0=";
   };
 
-  cargoHash = "sha256-ly67pN+uzXtJ6sDvCo8SQnVb26vOiu+/a9LjqmbcVGg=";
+  cargoHash = "sha256-tL33mXjys/+OL37qcH6x6ML0Cg0oFW8YtfhnThxVcxM=";
 
   doCheck = false;
 
