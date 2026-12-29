@@ -60,6 +60,7 @@ in
     sops
     talosctl
     tig
+    opentofu
   ];
 
   programs.rex = {
