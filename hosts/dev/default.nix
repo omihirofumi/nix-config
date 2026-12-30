@@ -3,6 +3,7 @@
 {
   imports = [
     ./hardware-configuration.nix
+    ./hermes.nix
   ];
 
   nixpkgs.config.allowUnfree = true;
@@ -93,6 +94,7 @@
     extraGroups = [
       "wheel"
       "docker"
+      "hermes"
     ];
     openssh.authorizedKeys.keys = [
       "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEknsZ4yfcSw8CjYiNikL4PwxOH0tTpM2c9qxTny11u1 GitHub"

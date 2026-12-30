@@ -14,6 +14,11 @@
     };
     rex.url = "https://pkgs.superlogical.com/rex/nix/stable.tar.gz";
     llm-agents.url = "github:numtide/llm-agents.nix";
+    sops-nix = {
+      url = "github:Mic92/sops-nix";
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
+    hermes-agent.url = "github:NousResearch/hermes-agent";
   };
 
   outputs =
@@ -54,6 +59,8 @@
           specialArgs = { inherit inputs self; };
           modules = [
             ./hosts/dev
+            inputs.sops-nix.nixosModules.sops
+            inputs.hermes-agent.nixosModules.default
             home-manager.nixosModules.home-manager
             {
               home-manager.useGlobalPkgs = true;

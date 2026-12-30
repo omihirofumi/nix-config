@@ -37,6 +37,7 @@ in
   };
 
   home.packages = with pkgs; [
+    age
     llmAgents.antigravity-cli
     bat
     llmAgents.claude-code
@@ -58,6 +59,7 @@ in
     ripgrep
     simple-completion-language-server
     sops
+    ssh-to-age
     talosctl
     tig
     opentofu
