@@ -92,6 +92,7 @@ in
       LINE_PORT = "8646";
     };
     settings = {
+      command_allowlist = [ "cron_create" ];
       display = {
         personality = "creative";
         platforms.line.tool_progress = "off";
