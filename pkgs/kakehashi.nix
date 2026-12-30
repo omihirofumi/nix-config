@@ -6,15 +6,15 @@
 }:
 
 let
-  version = "1.0.0";
+  version = "1.1.0";
   sources = {
     x86_64-linux = {
       url = "https://github.com/atusy/kakehashi/releases/download/v${version}/kakehashi-v${version}-x86_64-unknown-linux-gnu.tar.gz";
-      sha256 = "47d40b166f3987442a9c624ffa3d50537b7b7b94a23a67cd663857f32da63ed0";
+      sha256 = "6137d017447866ad7e4485c27ff2b46e0966b8fbe9c61bdf9b8208073cf94ad2";
     };
     aarch64-darwin = {
       url = "https://github.com/atusy/kakehashi/releases/download/v${version}/kakehashi-v${version}-aarch64-apple-darwin.tar.gz";
-      sha256 = "4421ee3eab5a22b3b67ffe9b42a303e53359b9951fdf319f8c9587c36baf4b17";
+      sha256 = "095acd8aa01178244f53e3860a29f4f33d689bdab5506480a6266d7177d78a93";
     };
   };
   source =
