@@ -89,11 +89,6 @@ in
       API_SERVER_HOST = "127.0.0.1";
       API_SERVER_PORT = "8642";
     };
-    hermesHomeFiles = {
-      "profile.yaml" = ''
-        display_name: Shimahokke
-      '';
-    };
     settings = {
       display.personality = "creative";
       model = {
