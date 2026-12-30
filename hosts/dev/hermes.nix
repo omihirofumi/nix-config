@@ -84,6 +84,15 @@ in
     environmentFiles = [
       config.sops.secrets."hermes-env".path
     ];
+    extraPlugins = [
+      (pkgs.fetchFromGitHub {
+        owner = "francoleff";
+        repo = "google-workspace-hermes";
+        name = "google-workspace";
+        rev = "ae9a3e7847d7f0c02c4fccf2e6c04ed453f2e089";
+        hash = "sha256-7iyv4uA8NmreA5+uI7WVUmL4WvcUoKqkPKcXfIrDybw=";
+      })
+    ];
     environment = {
       API_SERVER_ENABLED = "true";
       API_SERVER_HOST = "127.0.0.1";
@@ -106,6 +115,11 @@ in
         default = "gemini-helium";
         base_url = "https://generativelanguage.googleapis.com/v1beta";
       };
+      plugins.enabled = [
+        "google"
+        "google-workspace"
+        "hermes-mobile-app-connector"
+      ];
       webapp = {
         enabled = true;
         host = "127.0.0.1";
