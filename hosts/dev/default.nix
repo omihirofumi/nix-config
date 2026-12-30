@@ -71,7 +71,23 @@
   networking.firewall = {
     enable = true;
     trustedInterfaces = [ "tailscale0" ];
-    interfaces.ens19.allowedTCPPorts = [ 5000 ];
+    interfaces.ens19.allowedTCPPorts = [
+      2049
+      5000
+    ];
+  };
+
+  systemd.tmpfiles.rules = [
+    "d /srv/k8s-shared 0755 hirofumiomi users -"
+    "d /srv/k8s-shared/secrets 0750 hirofumiomi users -"
+    "d /srv/k8s-shared/cache 0755 hirofumiomi users -"
+  ];
+
+  services.nfs.server = {
+    enable = true;
+    exports = ''
+      /srv/k8s-shared 10.200.0.0/24(rw,sync,no_subtree_check,all_squash,anonuid=1000,anongid=100)
+    '';
   };
 
   services.dockerRegistry = {
