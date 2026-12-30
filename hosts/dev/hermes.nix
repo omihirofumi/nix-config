@@ -88,9 +88,18 @@ in
       API_SERVER_ENABLED = "true";
       API_SERVER_HOST = "127.0.0.1";
       API_SERVER_PORT = "8642";
+      LINE_HOST = "127.0.0.1";
+      LINE_PORT = "8646";
     };
     settings = {
-      display.personality = "creative";
+      display = {
+        personality = "creative";
+        platforms.line.tool_progress = "off";
+      };
+      gateway.platforms.line = {
+        enabled = true;
+        gateway_restart_notification = false;
+      };
       model = {
         provider = "gemini";
         default = "gemini-helium";
