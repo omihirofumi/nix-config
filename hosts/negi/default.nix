@@ -1,5 +1,13 @@
-{ pkgs, ... }:
+{
+  config,
+  lib,
+  pkgs,
+  ...
+}:
 
+let
+  imo = pkgs.callPackage ../../pkgs/imo.nix { };
+in
 {
   nixpkgs.config.allowUnfree = true;
 
@@ -99,6 +107,10 @@
       "tailscale-app"
     ];
   };
+
+  system.activationScripts.postActivation.text = lib.mkAfter ''
+    "${imo}/bin/ImoCtl" install "${imo}/share/imo/bundle" --user "${config.system.primaryUser}" --select
+  '';
 
   system.stateVersion = 6;
 }
