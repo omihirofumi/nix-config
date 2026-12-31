@@ -239,7 +239,10 @@ in
       LINE_PORT = "8646";
     };
     settings = {
-      command_allowlist = [ "cron_create" ];
+      command_allowlist = [
+        "cron_create"
+        "execute_code"
+      ];
       display = {
         personality = "creative";
         platforms.line.tool_progress = "off";
