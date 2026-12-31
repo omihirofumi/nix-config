@@ -40,6 +40,7 @@ in
     age
     llmAgents.antigravity-cli
     bat
+    bottom
     llmAgents.claude-code
     llmAgents.codex
     eza

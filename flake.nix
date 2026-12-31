@@ -43,7 +43,7 @@
           prpr = pkgs.callPackage ./pkgs/prpr.nix { };
         in
         {
-          formatter = pkgs.nixfmt;
+          formatter = pkgs.nixfmt-tree;
           packages = {
             inherit kakehashi prpr;
           }
