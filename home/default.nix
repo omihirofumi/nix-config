@@ -51,6 +51,7 @@ in
     kakehashi
     kubectl
     kubectx
+    kubie
     kubernetes-helm
     nh
     nixd
