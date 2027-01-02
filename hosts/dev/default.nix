@@ -56,7 +56,11 @@
     };
   };
 
-  services.tailscale.enable = true;
+  services.tailscale = {
+    enable = true;
+    useRoutingFeatures = "server";
+    extraSetFlags = [ "--advertise-routes=10.200.0.0/24" ];
+  };
 
   networking.interfaces.ens19 = {
     useDHCP = false;

@@ -112,5 +112,9 @@ in
     "${imo}/bin/ImoCtl" install "${imo}/share/imo/bundle" --user "${config.system.primaryUser}" --select
   '';
 
+  environment.systemPackages = with pkgs; [
+    caddy
+  ];
+
   system.stateVersion = 6;
 }
